@@ -20,6 +20,7 @@ function boot(storageValue, options = {}) {
     }
     return elements.get(selector);
   }
+  const alerts = [];
   const scope = {
     document: { querySelector: element, querySelectorAll: () => [] },
     localStorage: {
@@ -30,14 +31,17 @@ function boot(storageValue, options = {}) {
     },
     URL, Blob, Date, Math,
     fp: { value: '' }, ft: { value: '' }, fq: { value: '' }, fs: { value: '' },
-    alert: () => {}, confirm: () => true,
-    FormData: class { constructor() { return [
-      ['projeto', 'PG-portfolio'], ['tipo', 'CI'], ['prioridade', 'P2'],
-      ['estado', 'pendente'], ['descricao', 'Teste válido'], ['url', ''],
-    ]; } },
+    alert: (msg) => { alerts.push(msg); }, confirm: () => true,
+    FormData: class { constructor(target) {
+      if (target && target._fields) return Object.entries(target._fields);
+      return [
+        ['projeto', 'PG-portfolio'], ['tipo', 'CI'], ['prioridade', 'P2'],
+        ['estado', 'pendente'], ['descricao', 'Teste válido'], ['url', ''],
+      ];
+    } },
   };
   vm.runInNewContext(source, scope, { filename: 'app.js' });
-  return { element };
+  return { element, alerts };
 }
 
 test('dados locais com arrays inválidos não derrubam o painel', () => {
@@ -61,4 +65,51 @@ test('falha no armazenamento mantém novo registro em memória e informa o usuá
   assert.doesNotThrow(() => element('#form').handlers.submit(event));
   assert.match(element('#registros').innerHTML, /Teste válido/);
   assert.match(element('#storage-status').textContent, /armazenamento/i);
+});
+
+test('submit recusa URL com credenciais embutidas ou host vazio em registro comprovado', () => {
+  const { element, alerts } = boot(null);
+  element('#form').handlers.submit({
+    preventDefault() {},
+    target: {
+      _fields: {
+        projeto: 'PG-portfolio', tipo: 'QA', prioridade: 'P1',
+        estado: 'comprovado', descricao: 'Credencial', url: 'https://user:pass@example.com/ev',
+      },
+      reset() {},
+    },
+  });
+  element('#form').handlers.submit({
+    preventDefault() {},
+    target: {
+      _fields: {
+        projeto: 'PG-portfolio', tipo: 'QA', prioridade: 'P1',
+        estado: 'comprovado', descricao: 'Host vazio', url: 'https://',
+      },
+      reset() {},
+    },
+  });
+  assert.equal(alerts.length, 2);
+  assert.match(element('#registros').innerHTML, /Nenhum registro/);
+});
+
+test('prioridade corrompida no submit ou localStorage não injeta atributo HTML', () => {
+  const { element } = boot(null);
+  element('#form').handlers.submit({
+    preventDefault() {},
+    target: {
+      _fields: {
+        projeto: 'PG-portfolio', tipo: 'QA', prioridade: 'P1" onclick="alert(1)',
+        estado: 'pendente', descricao: 'Teste XSS', url: '',
+      },
+      reset() {},
+    },
+  });
+  assert.match(element('#registros').innerHTML, /<span class="priority p2">/);
+  assert.doesNotMatch(element('#registros').innerHTML, /<span[^>]*onclick=/i);
+});
+
+test('remoção de id inexistente não lança exceção', () => {
+  const { element } = boot(null);
+  assert.doesNotThrow(() => element('#registros').handlers.click({ target: { dataset: { id: 'inexistente' } } }));
 });
